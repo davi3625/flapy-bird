@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Flappy Kiro</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background-color: #2c2c2c;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Courier New', monospace;
+            overflow: hidden;
+        }
+
+        .game-wrapper {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            border: 4px solid #3a3a4a;
+            border-radius: 4px;
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.5);
+        }
+
+        canvas {
+            display: block;
+            background-color: #9ecfdf;
+        }
+
+        .score-bar {
+            width: 800px;
+            background-color: #3a3a4a;
+            color: #ffffff;
+            text-align: center;
+            padding: 12px 0;
+            font-size: 20px;
+            font-weight: bold;
+            letter-spacing: 1px;
+        }
+    </style>
+</head>
+<body>
+    <div class="game-wrapper">
+        <canvas id="gameCanvas" width="800" height="500"></canvas>
+        <div class="score-bar" id="scoreBar">Score: 0 | High: 0</div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreBar = document.getElementById('scoreBar');
+
+        // Game constants
+        const GRAVITY = 0.4;
+        const JUMP_FORCE = -7;
+        const PIPE_WIDTH = 60;
+        const PIPE_CAP_HEIGHT = 20;
+        const PIPE_CAP_OVERHANG = 6;
+        const PIPE_GAP = 150;
+        const PIPE_SPEED = 2.5;
+        const PIPE_SPAWN_INTERVAL = 120;
+        const CLOUD_COUNT = 6;
+
+        // Game state
+        let gameState = 'waiting'; // 'waiting', 'playing', 'gameover'
+        let score = 0;
+        let highScore = parseInt(localStorage.getItem('flappyKiroHigh') || '0');
+        let frameCount = 0;
+
+        // Ghost character
+        const ghost = {
+            x: 150,
+            y: 250,
+            width: 36,
+            height: 36,
+            velocity: 0,
+            rotation: 0
+        };
+
+        // Load ghost sprite
+        const ghostImg = new Image();
+        ghostImg.src = 'assets/meu_personagem.png';
+
+        // Load sounds
+        const jumpSound = new Audio('assets/jump.wav');
+        const gameOverSound = new Audio('assets/game_over.wav');
+        jumpSound.volume = 0.3;
+        gameOverSound.volume = 0.4;
+
+        // Pipes array
+        let pipes = [];
+
+        // Clouds for decoration
+        let clouds = [];
+
+        function initClouds() {
+            clouds = [];
+            for (let i = 0; i < CLOUD_COUNT; i++) {
+                clouds.push({
+                    x: Math.random() * canvas.width,
+                    y: Math.random() * (canvas.height * 0.6) + 20,
+                    width: 60 + Math.random() * 50,
+                    height: 30 + Math.random() * 20,
+                    speed: 0.3 + Math.random() * 0.4
+                });
+            }
+        }
+
+        function drawBackground() {
+            // Sky gradient with painted texture feel
+            const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            gradient.addColorStop(0, '#8bbdd4');
+            gradient.addColorStop(0.5, '#a2d4e6');
+            gradient.addColorStop(1, '#8bbdd4');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Add subtle texture lines for painted look
+            ctx.strokeStyle = 'rgba(100, 160, 190, 0.15)';
+            ctx.lineWidth = 1;
+            for (let i = 0; i < 40; i++) {
+                ctx.beginPath();
+                const x = Math.random() * canvas.width;
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x + (Math.random() - 0.5) * 30, canvas.height);
+                ctx.stroke();
+            }
+        }
+
+        function drawClouds() {
+            clouds.forEach(cloud => {
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+                ctx.beginPath();
+                // Draw rounded cloud shape
+                const r = cloud.height / 2;
+                ctx.moveTo(cloud.x + r, cloud.y);
+                ctx.lineTo(cloud.x + cloud.width - r, cloud.y);
+                ctx.quadraticCurveTo(cloud.x + cloud.width, cloud.y, cloud.x + cloud.width, cloud.y + r);
+                ctx.quadraticCurveTo(cloud.x + cloud.width, cloud.y + cloud.height, cloud.x + cloud.width - r, cloud.y + cloud.height);
+                ctx.lineTo(cloud.x + r, cloud.y + cloud.height);
+                ctx.quadraticCurveTo(cloud.x, cloud.y + cloud.height, cloud.x, cloud.y + r);
+                ctx.quadraticCurveTo(cloud.x, cloud.y, cloud.x + r, cloud.y);
+                ctx.closePath();
+                ctx.fill();
+            });
+        }
+
+        function updateClouds() {
+            clouds.forEach(cloud => {
+                cloud.x -= cloud.speed;
+                if (cloud.x + cloud.width < 0) {
+                    cloud.x = canvas.width + 20;
+                    cloud.y = Math.random() * (canvas.height * 0.6) + 20;
+                }
+            });
+        }
+
+        function drawPipe(pipe) {
+            const pipeBodyColor = '#4a9e2f';
+            const pipeDarkEdge = '#357521';
+            const pipeCapColor = '#3d7a28';
+
+            // Top pipe body
+            ctx.fillStyle = pipeBodyColor;
+            ctx.fillRect(pipe.x, 0, PIPE_WIDTH, pipe.topHeight);
+            // Dark edge on left
+            ctx.fillStyle = pipeDarkEdge;
+            ctx.fillRect(pipe.x, 0, 4, pipe.topHeight);
+            // Dark edge on right
+            ctx.fillRect(pipe.x + PIPE_WIDTH - 4, 0, 4, pipe.topHeight);
+
+            // Top pipe cap
+            ctx.fillStyle = pipeCapColor;
+            ctx.fillRect(
+                pipe.x - PIPE_CAP_OVERHANG,
+                pipe.topHeight - PIPE_CAP_HEIGHT,
+                PIPE_WIDTH + PIPE_CAP_OVERHANG * 2,
+                PIPE_CAP_HEIGHT
+            );
+            // Cap border
+            ctx.strokeStyle = pipeDarkEdge;
+            ctx.lineWidth = 2;
+            ctx.strokeRect(
+                pipe.x - PIPE_CAP_OVERHANG,
+                pipe.topHeight - PIPE_CAP_HEIGHT,
+                PIPE_WIDTH + PIPE_CAP_OVERHANG * 2,
+                PIPE_CAP_HEIGHT
+            );
+
+            // Bottom pipe body
+            const bottomY = pipe.topHeight + PIPE_GAP;
+            const bottomHeight = canvas.height - bottomY;
+            ctx.fillStyle = pipeBodyColor;
+            ctx.fillRect(pipe.x, bottomY, PIPE_WIDTH, bottomHeight);
+            // Dark edge on left
+            ctx.fillStyle = pipeDarkEdge;
+            ctx.fillRect(pipe.x, bottomY, 4, bottomHeight);
+            // Dark edge on right
+            ctx.fillRect(pipe.x + PIPE_WIDTH - 4, bottomY, 4, bottomHeight);
+
+            // Bottom pipe cap
+            ctx.fillStyle = pipeCapColor;
+            ctx.fillRect(
+                pipe.x - PIPE_CAP_OVERHANG,
+                bottomY,
+                PIPE_WIDTH + PIPE_CAP_OVERHANG * 2,
+                PIPE_CAP_HEIGHT
+            );
+            // Cap border
+            ctx.strokeStyle = pipeDarkEdge;
+            ctx.lineWidth = 2;
+            ctx.strokeRect(
+                pipe.x - PIPE_CAP_OVERHANG,
+                bottomY,
+                PIPE_WIDTH + PIPE_CAP_OVERHANG * 2,
+                PIPE_CAP_HEIGHT
+            );
+        }
+
+        function drawGhost() {
+            ctx.save();
+            ctx.translate(ghost.x + ghost.width / 2, ghost.y + ghost.height / 2);
+
+            // Slight rotation based on velocity
+            const angle = Math.min(Math.max(ghost.velocity * 3, -25), 45) * (Math.PI / 180);
+            ctx.rotate(angle);
+
+            if (ghostImg.complete && ghostImg.naturalWidth > 0) {
+                ctx.drawImage(ghostImg, -ghost.width / 2, -ghost.height / 2, ghost.width, ghost.height);
+            } else {
+                // Fallback: draw a simple ghost shape
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath();
+                ctx.arc(0, -4, 14, Math.PI, 0);
+                ctx.lineTo(14, 10);
+                ctx.quadraticCurveTo(10, 6, 7, 10);
+                ctx.quadraticCurveTo(3, 6, 0, 10);
+                ctx.quadraticCurveTo(-3, 6, -7, 10);
+                ctx.quadraticCurveTo(-10, 6, -14, 10);
+                ctx.lineTo(-14, -4);
+                ctx.closePath();
+                ctx.fill();
+
+                // Eyes
+                ctx.fillStyle = '#333';
+                ctx.beginPath();
+                ctx.arc(-5, -4, 3, 0, Math.PI * 2);
+                ctx.arc(5, -4, 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            ctx.restore();
+        }
+
+        function drawScore() {
+            if (gameState !== 'playing') return;
+            // Large yellow score counter at the top center
+            ctx.save();
+            ctx.fillStyle = '#FFD700';
+            ctx.strokeStyle = '#000000';
+            ctx.lineWidth = 3;
+            ctx.font = 'bold 48px "Courier New", monospace';
+            ctx.textAlign = 'center';
+            ctx.strokeText(score.toString(), canvas.width / 2, 55);
+            ctx.fillText(score.toString(), canvas.width / 2, 55);
+            ctx.restore();
+        }
+
+        function drawStartScreen() {
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 36px "Courier New", monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('Flappy Kiro', canvas.width / 2, canvas.height / 2 - 40);
+
+            ctx.font = '18px "Courier New", monospace';
+            ctx.fillText('Click or press Space to start', canvas.width / 2, canvas.height / 2 + 10);
+            ctx.fillText('Click/Space to flap', canvas.width / 2, canvas.height / 2 + 40);
+        }
+
+        function drawGameOver() {
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 40px "Courier New", monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('Game Over', canvas.width / 2, canvas.height / 2 - 50);
+
+            // Show final score in yellow
+            ctx.fillStyle = '#FFD700';
+            ctx.font = 'bold 28px "Courier New", monospace';
+            ctx.fillText(`A sua pontuação foi: ${score}`, canvas.width / 2, canvas.height / 2 + 5);
+
+            ctx.fillStyle = '#ffffff';
+            ctx.font = '16px "Courier New", monospace';
+            ctx.fillText(`Recorde: ${highScore}`, canvas.width / 2, canvas.height / 2 + 40);
+
+            ctx.font = '18px "Courier New", monospace';
+            ctx.fillText('Click ou Space para recomeçar', canvas.width / 2, canvas.height / 2 + 75);
+        }
+
+        function spawnPipe() {
+            const minTop = 60;
+            const maxTop = canvas.height - PIPE_GAP - 60;
+            const topHeight = Math.random() * (maxTop - minTop) + minTop;
+
+            pipes.push({
+                x: canvas.width,
+                topHeight: topHeight,
+                scored: false
+            });
+        }
+
+        function resetGame() {
+            ghost.y = 250;
+            ghost.velocity = 0;
+            pipes = [];
+            score = 0;
+            frameCount = 0;
+            updateScoreDisplay();
+        }
+
+        function jump() {
+            ghost.velocity = JUMP_FORCE;
+            try { jumpSound.currentTime = 0; jumpSound.play(); } catch(e) {}
+        }
+
+        function checkCollision() {
+            // Floor and ceiling
+            if (ghost.y < 0 || ghost.y + ghost.height > canvas.height) {
+                return true;
+            }
+
+            // Pipe collision
+            for (let pipe of pipes) {
+                const pipeLeft = pipe.x - PIPE_CAP_OVERHANG;
+                const pipeRight = pipe.x + PIPE_WIDTH + PIPE_CAP_OVERHANG;
+                const bottomY = pipe.topHeight + PIPE_GAP;
+
+                if (ghost.x + ghost.width > pipeLeft && ghost.x < pipeRight) {
+                    // Check top pipe
+                    if (ghost.y < pipe.topHeight) {
+                        return true;
+                    }
+                    // Check bottom pipe
+                    if (ghost.y + ghost.height > bottomY) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        function updateScoreDisplay() {
+            scoreBar.textContent = `Score: ${score} | High: ${highScore}`;
+        }
+
+        function update() {
+            if (gameState !== 'playing') return;
+
+            frameCount++;
+
+            // Ghost physics
+            ghost.velocity += GRAVITY;
+            ghost.y += ghost.velocity;
+
+            // Spawn pipes
+            if (frameCount % PIPE_SPAWN_INTERVAL === 0) {
+                spawnPipe();
+            }
+
+            // Move pipes
+            pipes.forEach(pipe => {
+                pipe.x -= PIPE_SPEED;
+
+                // Score when passing pipe
+                if (!pipe.scored && pipe.x + PIPE_WIDTH < ghost.x) {
+                    pipe.scored = true;
+                    score++;
+                    if (score > highScore) {
+                        highScore = score;
+                        localStorage.setItem('flappyKiroHigh', highScore.toString());
+                    }
+                    updateScoreDisplay();
+                }
+            });
+
+            // Remove off-screen pipes
+            pipes = pipes.filter(pipe => pipe.x + PIPE_WIDTH + PIPE_CAP_OVERHANG > -10);
+
+            // Update clouds
+            updateClouds();
+
+            // Check collision
+            if (checkCollision()) {
+                gameState = 'gameover';
+                try { gameOverSound.currentTime = 0; gameOverSound.play(); } catch(e) {}
+            }
+        }
+
+        function draw() {
+            drawBackground();
+            drawClouds();
+
+            // Draw pipes
+            pipes.forEach(pipe => drawPipe(pipe));
+
+            // Draw ghost
+            drawGhost();
+
+            // Draw score on top during gameplay
+            drawScore();
+
+            // Draw overlays
+            if (gameState === 'waiting') {
+                drawStartScreen();
+            } else if (gameState === 'gameover') {
+                drawGameOver();
+            }
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Input handling
+        function handleInput(e) {
+            if (e.type === 'keydown' && e.code !== 'Space') return;
+            e.preventDefault();
+
+            if (gameState === 'waiting') {
+                gameState = 'playing';
+                jump();
+            } else if (gameState === 'playing') {
+                jump();
+            } else if (gameState === 'gameover') {
+                resetGame();
+                gameState = 'playing';
+                jump();
+            }
+        }
+
+        document.addEventListener('keydown', handleInput);
+        canvas.addEventListener('click', handleInput);
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            handleInput(e);
+        });
+
+        // Initialize
+        initClouds();
+        updateScoreDisplay();
+        gameLoop();
+    </script>
+</body>
+</html>
